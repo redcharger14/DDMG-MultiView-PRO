@@ -116,6 +116,10 @@ struct Wall: View {
     @State private var volume = 0.8
     @State private var show = false
     @State private var importing = false
+    @State private var readingPlaylist = false
+    @State private var showPlaylistText = false
+    @State private var playlistText = ""
+    @State private var restoredPlaylist = false
     @State private var name = ""
     @State private var address = ""
     @State private var search = ""
@@ -170,6 +174,12 @@ struct Wall: View {
         .tint(gold)
         .statusBar(hidden: theater)
         .sheet(isPresented: $show) { channelBrowser }
+        .onAppear {
+            if !restoredPlaylist {
+                restoredPlaylist = true
+                restorePlaylist()
+            }
+        }
     }
 
     private var header: some View {
@@ -292,26 +302,63 @@ struct Wall: View {
                     if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.secondary) }
                 }
                 Section("Playlist") {
-                    Button("Import M3U file") { importing = true }
-                    TextField("Search channels", text: $search)
-                    ForEach(channels.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { c in
-                        Button(c.name) { assign(c) }
+                    Button("Import M3U / M3U8 / TXT file", systemImage: "doc.badge.plus") { importing = true }
+                        .disabled(readingPlaylist)
+                    PasteButton(payloadType: String.self) { strings in
+                        guard let text = strings.first else { return }
+                        importPlaylist(text)
+                    }
+                    .disabled(readingPlaylist)
+                    DisclosureGroup("Paste playlist text", isExpanded: $showPlaylistText) {
+                        TextEditor(text: $playlistText)
+                            .font(.system(.caption, design: .monospaced))
+                            .frame(minHeight: 120)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityLabel("M3U playlist text")
+                        Button("Import pasted playlist", systemImage: "checkmark.circle") {
+                            importPlaylist(playlistText)
+                        }
+                        .disabled(readingPlaylist || playlistText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    if readingPlaylist { ProgressView("Reading playlist…").tint(gold) }
+                    if !channels.isEmpty {
+                        Text("\(channels.count) saved channels").font(.caption).foregroundStyle(.secondary)
+                        TextField("Search channels", text: $search)
+                        ForEach(channels.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { c in
+                            Button(c.name) { assign(c) }
+                        }
+                        Button("Remove saved playlist", role: .destructive) {
+                            removeSavedPlaylist()
+                        }
+                    } else {
+                        Text("Import or paste your playlist once, then choose a channel for each screen.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
             .navigationTitle("Screen \(target + 1)")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { show = false } } }
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.plainText, .data]) { result in
+            .tint(gold)
+            .fileImporter(isPresented: $importing, allowedContentTypes: playlistFileTypes) { result in
                 switch result {
                 case .success(let url):
-                    let access = url.startAccessingSecurityScopedResource()
-                    defer { if access { url.stopAccessingSecurityScopedResource() } }
-                    do {
-                        let text = try String(contentsOf: url, encoding: .utf8)
-                        channels = parsePlaylist(text)
-                        message = "Imported \(channels.count) HTTPS channels."
-                    } catch { message = "Unable to read the playlist." }
-                case .failure: message = "Playlist import cancelled or unavailable."
+                    readingPlaylist = true
+                    message = ""
+                    Task { @MainActor in
+                        defer { readingPlaylist = false }
+                        do {
+                            let text = try await Task.detached(priority: .userInitiated) {
+                                try PlaylistImport.readFile(at: url)
+                            }.value
+                            importPlaylist(text)
+                        } catch {
+                            message = "Can't read the file. Save it under On My iPhone, or paste the playlist text. "
+                                + error.localizedDescription
+                        }
+                    }
+                case .failure:
+                    message = "File unavailable. Try Paste or save the playlist under On My iPhone."
                 }
             }
         }
@@ -350,28 +397,68 @@ struct Wall: View {
             message = "Layout restored."
         } else { message = "No saved layout." }
     }
-    private func parsePlaylist(_ text: String) -> [Channel] {
-        var name = ""
-        var result: [Channel] = []
-        for raw in text.components(separatedBy: .newlines) {
-            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if line.hasPrefix("#EXTINF:") {
-                var quoted = false
-                name = ""
-                for index in line.indices {
-                    if line[index] == "\"" { quoted.toggle() }
-                    if line[index] == "," && !quoted {
-                        name = String(line[line.index(after: index)...]).trimmingCharacters(in: .whitespaces)
-                        break
-                    }
-                }
-            } else if !line.isEmpty && !line.hasPrefix("#") {
-                if let url = URL(string: line), url.scheme?.lowercased() == "https", let host = url.host {
-                    result.append(Channel(name: name.isEmpty ? host : name, url: line))
-                }
-                name = ""
+    private var playlistFileTypes: [UTType] {
+        [.item, .data, .plainText] +
+            ["m3u", "m3u8", "txt"].compactMap { UTType(filenameExtension: $0) }
+    }
+
+    private func importPlaylist(_ text: String) {
+        do {
+            let imported = try PlaylistImport.parse(text)
+            guard !imported.entries.isEmpty else {
+                message = "No HTTPS channels found. HTTP streams are not supported in this version."
+                return
             }
+            channels = imported.entries.map { Channel(name: $0.name, url: $0.url) }
+            search = ""
+            playlistText = ""
+            showPlaylistText = false
+            message = "Imported \(channels.count) channels."
+            if imported.skipped > 0 {
+                message += " Skipped \(imported.skipped) non-HTTPS or invalid entries."
+            }
+            if !persistPlaylist() {
+                message += " Couldn't save playlist; available until the app closes."
+            }
+        } catch {
+            message = error.localizedDescription
         }
-        return result
+    }
+
+    private func playlistCacheURL() throws -> URL {
+        let folder = try FileManager.default.url(for: .applicationSupportDirectory,
+                                                  in: .userDomainMask, appropriateFor: nil, create: true)
+        return folder.appendingPathComponent("DDMG-ImportedPlaylist.json")
+    }
+
+    private func persistPlaylist() -> Bool {
+        do {
+            var url = try playlistCacheURL()
+            let data = try JSONEncoder().encode(channels)
+            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? url.setResourceValues(values)
+            return true
+        } catch { return false }
+    }
+
+    private func restorePlaylist() {
+        guard let url = try? playlistCacheURL(),
+              let data = try? Data(contentsOf: url),
+              let saved = try? JSONDecoder().decode([Channel].self, from: data) else { return }
+        channels = saved
+    }
+
+    private func removeSavedPlaylist() {
+        do {
+            let url = try playlistCacheURL()
+            if FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.removeItem(at: url)
+            }
+            channels = []
+            search = ""
+            message = "Saved playlist removed."
+        } catch { message = "Unable to remove the saved playlist." }
     }
 }

@@ -28,6 +28,10 @@ jobs:
         run: |
           swiftc ios/GridSizing.swift ios/tests/GridSizingTests.swift -o /tmp/ddmg-grid-tests
           /tmp/ddmg-grid-tests
+      - name: Test playlist importer
+        run: |
+          swiftc ios/PlaylistImport.swift ios/tests/PlaylistImportTests.swift -o /tmp/ddmg-playlist-tests
+          /tmp/ddmg-playlist-tests
       - run: brew install xcodegen
       - name: Build and check universal iOS app
         run: |
@@ -41,7 +45,7 @@ jobs:
           with p.open('rb') as f:
               info = plistlib.load(f)
           assert set(info['UIDeviceFamily']) == {1, 2}, info.get('UIDeviceFamily')
-          assert info['CFBundleShortVersionString'] == '1.3'
+          assert info['CFBundleShortVersionString'] == '1.4'
           sdk = info['DTSDKName']
           assert sdk.startswith('iphoneos')
           assert tuple(map(int, sdk[len('iphoneos'):].split('.')[:2])) >= (27, 1), sdk
@@ -57,8 +61,8 @@ jobs:
           PY
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/DDMGMultiView.app Payload/
-          zip -qry DDMG-MultiView-PRO-1.3.ipa Payload
+          zip -qry DDMG-MultiView-PRO-1.4.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: DDMG-MultiView-PRO-1.3-unsigned
-          path: ios/DDMG-MultiView-PRO-1.3.ipa
+          name: DDMG-MultiView-PRO-1.4-unsigned
+          path: ios/DDMG-MultiView-PRO-1.4.ipa
