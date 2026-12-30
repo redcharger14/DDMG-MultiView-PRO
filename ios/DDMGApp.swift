@@ -5,7 +5,7 @@ import WebKit
 
 private let gold = Color(red: 0.88, green: 0.71, blue: 0.34)
 private let panel = Color(red: 0.08, green: 0.09, blue: 0.11)
-private let background = Color(red: 0.025, green: 0.03, blue: 0.04)
+private let wallBackground = Color(red: 0.025, green: 0.03, blue: 0.04)
 private let counts = [1, 2, 4, 6, 9, 12]
 
 struct Channel: Codable, Identifiable {
@@ -166,7 +166,7 @@ struct Wall: View {
             .padding(.vertical, 6)
             .frame(width: viewport.size.width, height: viewport.size.height, alignment: .top)
         }
-        .background(background.ignoresSafeArea())
+        .background(wallBackground.ignoresSafeArea())
         .tint(gold)
         .statusBar(hidden: theater)
         .sheet(isPresented: $show) { channelBrowser }
