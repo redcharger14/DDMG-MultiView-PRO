@@ -4,7 +4,9 @@ import Foundation
     static func main() {
         // Small phone, landscape phone, tablet and wide/resizable windows.
         let sizes: [(CGFloat, CGFloat)] = [(320, 560), (390, 680), (760, 280),
-          (880, 510), (700, 900), (1260, 740), (300, 200)]
+          (880, 510), (700, 900), (1260, 740), (300, 200),
+          // Compact outer display and wider inner display, including toolbar space.
+          (450, 530), (935, 562), (653, 830), (650, 580), (850, 650)]
         var tested = 0
         for (width, height) in sizes {
             for count in [1, 2, 4, 6, 9, 12] {
