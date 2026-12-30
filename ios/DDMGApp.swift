@@ -3,38 +3,372 @@ import AVKit
 import UniformTypeIdentifiers
 import WebKit
 
-struct Channel: Codable, Identifiable { var id = UUID(); var name: String; var url: String }
-@main struct DDMGApp: App { var body: some Scene { WindowGroup { Wall().preferredColorScheme(.dark) } } }
+private let gold = Color(red: 0.88, green: 0.71, blue: 0.34)
+private let panel = Color(red: 0.08, green: 0.09, blue: 0.11)
+private let background = Color(red: 0.025, green: 0.03, blue: 0.04)
+private let counts = [1, 2, 4, 6, 9, 12]
+
+struct Channel: Codable, Identifiable {
+    var id = UUID()
+    var name: String
+    var url: String
+
+    var youtubeID: String? {
+        guard let u = URLComponents(string: url) else { return nil }
+        let host = u.host?.lowercased() ?? ""
+        let parts = u.path.split(separator: "/").map(String.init)
+        let candidate: String?
+        if host == "youtu.be" {
+            candidate = parts.first
+        } else if ["youtube.com", "www.youtube.com", "m.youtube.com"].contains(host) {
+            candidate = u.queryItems?.first(where: { $0.name == "v" })?.value
+                ?? (parts.count >= 2 && ["embed", "live", "shorts"].contains(parts[0]) ? parts[1] : nil)
+        } else { candidate = nil }
+        guard let id = candidate, id.count == 11,
+              id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return nil }
+        return id
+    }
+}
+
+@main struct DDMGApp: App {
+    var body: some Scene { WindowGroup { Wall().preferredColorScheme(.dark) } }
+}
+
 struct YouTubeView: UIViewRepresentable {
- let id: String
- func makeUIView(context: Context) -> WKWebView { let c = WKWebViewConfiguration(); c.allowsInlineMediaPlayback = true; let w = WKWebView(frame: .zero, configuration: c); w.load(URLRequest(url: URL(string: "https://www.youtube.com/embed/"+id+"?playsinline=1")!)); return w }
- func updateUIView(_ view: WKWebView, context: Context) {}
+    let id: String
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.isOpaque = false
+        web.backgroundColor = .black
+        web.scrollView.isScrollEnabled = false
+        if let url = URL(string: "https://www.youtube.com/embed/" + id + "?playsinline=1") {
+            web.load(URLRequest(url: url))
+        }
+        return web
+    }
+    func updateUIView(_ view: WKWebView, context: Context) {}
 }
+
 struct Tile: View {
- let channel: Channel?
- let audible: Bool
- let volume: Double
- @State private var player: AVPlayer?
- var youtubeID: String? { guard let s = channel?.url, let u = URLComponents(string:s) else { return nil }; let h = u.host ?? ""; if h == "youtu.be" { return u.path.split(separator:"/").first.map(String.init) }; if ["youtube.com","www.youtube.com","m.youtube.com"].contains(h) { return u.queryItems?.first(where:{$0.name=="v"})?.value ?? u.path.split(separator:"/").dropFirst().first.map(String.init) }; return nil }
- var body: some View { Group { if let id = youtubeID, id.count == 11, id.allSatisfy({$0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_")}) { if audible { YouTubeView(id:id) } else { Text("Select Audio to open YouTube") } } else if let player { VideoPlayer(player:player) } else { Text(channel == nil ? "Add channel" : "Loading").foregroundStyle(.secondary) } }.frame(maxWidth:.infinity).aspectRatio(16/9,contentMode:.fit).background(.black).onAppear { if youtubeID == nil, let s=channel?.url, let u=URL(string:s) { let p=AVPlayer(url:u); p.isMuted = !audible; p.volume=Float(volume); player=p; p.play() } }.onChange(of:audible){ _,v in player?.isMuted = !v }.onChange(of:volume){ _,v in player?.volume=Float(v) }.onDisappear { player?.pause() } }
+    let channel: Channel?
+    let audible: Bool
+    let volume: Double
+    let addChannel: () -> Void
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                Color.black
+                if let id = channel?.youtubeID {
+                    if audible { YouTubeView(id: id).id(id) }
+                    else {
+                        VStack(spacing: 5) {
+                            Image(systemName: "speaker.slash").font(.title3)
+                            if geometry.size.width >= 120 && geometry.size.height >= 55 {
+                                Text("Select audio for YouTube").font(.caption).multilineTextAlignment(.center)
+                            }
+                        }.foregroundStyle(.secondary)
+                    }
+                } else if let player {
+                    VideoPlayer(player: player)
+                } else if channel == nil {
+                    Button(action: addChannel) {
+                        VStack(spacing: 5) {
+                            Image(systemName: "plus.circle")
+                                .font(.system(size: min(34, max(15, geometry.size.height * 0.35)), weight: .light))
+                                .foregroundStyle(gold)
+                            if geometry.size.width >= 105 && geometry.size.height >= 55 {
+                                Text("Add channel").font(.caption).lineLimit(1)
+                                    .minimumScaleFactor(0.75).foregroundStyle(.secondary)
+                            }
+                        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel("Add channel")
+                } else {
+                    ProgressView().tint(gold).accessibilityLabel("Loading stream")
+                }
+            }.frame(width: geometry.size.width, height: geometry.size.height).clipped()
+        }
+        .task(id: channel?.id) {
+            player?.pause()
+            player = nil
+            if let channel, channel.youtubeID == nil, let url = URL(string: channel.url) {
+                let next = AVPlayer(url: url)
+                next.isMuted = !audible
+                next.volume = Float(volume)
+                player = next
+                next.play()
+            }
+        }
+        .onChange(of: audible) { _, value in player?.isMuted = !value }
+        .onChange(of: volume) { _, value in player?.volume = Float(value) }
+        .onDisappear { player?.pause() }
+    }
 }
+
 struct Wall: View {
- @State private var slots:[Channel?] = Array(repeating:nil,count:4)
- @State private var focus=0
- @State private var target=0
- @State private var volume=0.8
- @State private var show=false
- @State private var importing=false
- @State private var name=""
- @State private var address=""
- @State private var search=""
- @State private var channels:[Channel]=[]
- @State private var message=""
- let gold=Color(red:0.86,green:0.68,blue:0.28)
- var body: some View { VStack(spacing:8) { Text("DDMG MULTIVIEW PRO").font(.headline).tracking(2).foregroundStyle(gold)
- ScrollView(.horizontal){ HStack { ForEach([1,2,4,6,9,12],id:\.self){ n in Button("\(n)"){ slots=Array((slots+Array(repeating:nil,count:12)).prefix(n)); focus=min(focus,n-1) }.tint(slots.count==n ? gold:.gray) }; Button("Save"){ if let d=try? JSONEncoder().encode(slots){UserDefaults.standard.set(d,forKey:"wall");message="Saved"} }; Button("Load"){ if let d=UserDefaults.standard.data(forKey:"wall"),let s=try? JSONDecoder().decode([Channel?].self,from:d),[1,2,4,6,9,12].contains(s.count){slots=s;focus=0} } }.buttonStyle(.bordered) }
- HStack { Image(systemName:"speaker.wave.2"); Slider(value:$volume); Text("Audio \(focus+1)") }.padding(.horizontal)
- GeometryReader { geo in ScrollView { LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:5),count:slots.count==1 ? 1 : slots.count>=9 ? (geo.size.width>700 ? 4:3) : slots.count==6 ? 3:2),spacing:5){ ForEach(slots.indices,id:\.self){ i in VStack(spacing:3){ HStack { Text(slots[i]?.name ?? "Screen \(i+1)").lineLimit(1); Spacer(); Button{focus=i} label:{Image(systemName:focus==i ? "speaker.wave.2.fill":"speaker.slash")}; Button{target=i;show=true} label:{Image(systemName:"plus")}; Button{slots[i]=nil} label:{Image(systemName:"xmark")} }.font(.caption).padding(5); Tile(channel:slots[i],audible:focus==i,volume:volume).id(slots[i]?.id) }.background(Color(white:0.12)).overlay(RoundedRectangle(cornerRadius:6).stroke(focus==i ? gold:.gray,lineWidth:1)) } }.padding(5) } }
- Text(message).font(.caption)
- }.padding(5).tint(gold).sheet(isPresented:$show){ NavigationStack { Form { TextField("Channel name",text:$name); TextField("HTTPS stream URL",text:$address).textInputAutocapitalization(.never).keyboardType(.URL); Button("Play URL"){ if let u=URL(string:address),u.scheme=="https",u.host != nil { slots[target]=Channel(name:name.isEmpty ? u.host! : name,url:address);show=false } }; Button("Import M3U"){importing=true}; TextField("Search channels",text:$search); ForEach(channels.filter{search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)}){ c in Button(c.name){slots[target]=c;show=false} } }.navigationTitle("Channel browser").toolbar{Button("Close"){show=false}}.fileImporter(isPresented:$importing,allowedContentTypes:[.plainText,.data]){ result in if case .success(let u)=result { let access=u.startAccessingSecurityScopedResource();defer{if access{u.stopAccessingSecurityScopedResource()}}; if let s=try? String(contentsOf:u,encoding:.utf8){var label="";channels=s.components(separatedBy:.newlines).compactMap{ line in let l=line.trimmingCharacters(in:.whitespacesAndNewlines);if l.hasPrefix("#EXTINF:"){label=String(l.split(separator:",",maxSplits:1).last ?? "");return nil};guard let url=URL(string:l),url.scheme=="https",url.host != nil else{return nil};let c=Channel(name:label.isEmpty ? l:label,url:l);label="";return c} } } } } } }
+    @State private var slots: [Channel?] = Array(repeating: nil, count: 4)
+    @State private var focus = 0
+    @State private var target = 0
+    @State private var volume = 0.8
+    @State private var show = false
+    @State private var importing = false
+    @State private var name = ""
+    @State private var address = ""
+    @State private var search = ""
+    @State private var channels: [Channel] = []
+    @State private var message = ""
+    @State private var theater = false
+
+    var body: some View {
+        GeometryReader { viewport in
+            let wide = viewport.size.width >= 560
+            VStack(spacing: 6) {
+                if theater {
+                    HStack {
+                        Text("DDMG MULTIVIEW").font(.caption.bold()).foregroundStyle(gold).lineLimit(1)
+                        Spacer()
+                        Button { theater = false } label: {
+                            Label("Exit full screen", systemImage: "arrow.down.right.and.arrow.up.left")
+                                .font(.caption.bold())
+                        }.buttonStyle(.bordered).tint(gold)
+                    }
+                } else {
+                    header
+                    if wide {
+                        HStack(spacing: 12) { layoutControls; Spacer(minLength: 6); audioControls.frame(maxWidth: 260) }
+                    } else {
+                        layoutControls
+                        audioControls
+                    }
+                }
+                GeometryReader { space in
+                    let metrics = GridSizing(count: slots.count, width: space.size.width, height: space.size.height)
+                    ZStack(alignment: .topLeading) {
+                        ForEach(slots.indices, id: \.self) { i in
+                            cell(i, width: metrics.tileWidth, height: metrics.tileHeight)
+                                .frame(width: metrics.tileWidth, height: metrics.tileHeight)
+                                .position(metrics.center(index: i))
+                        }
+                    }
+                    .frame(width: space.size.width, height: space.size.height)
+                    .clipped()
+                }
+                if !message.isEmpty && !theater {
+                    Text(message).font(.caption2).lineLimit(1).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(width: viewport.size.width, height: viewport.size.height, alignment: .top)
+        }
+        .background(background.ignoresSafeArea())
+        .tint(gold)
+        .statusBar(hidden: theater)
+        .sheet(isPresented: $show) { channelBrowser }
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "rectangle.grid.2x2.fill").foregroundStyle(gold)
+                .font(.system(size: 20, weight: .medium))
+            VStack(alignment: .leading, spacing: 1) {
+                Text("DDMG MULTIVIEW PRO").font(.system(size: 15, weight: .bold))
+                    .tracking(0.7).foregroundStyle(gold).lineLimit(1).minimumScaleFactor(0.65)
+            }
+            Spacer(minLength: 4)
+            Button { theater = true } label: {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .frame(width: 34, height: 34)
+            }.buttonStyle(.plain).accessibilityLabel("Full screen")
+            Menu {
+                Button("Save layout", systemImage: "square.and.arrow.down", action: saveLayout)
+                Button("Load layout", systemImage: "folder", action: loadLayout)
+                Button("Add channel", systemImage: "plus") { openPicker(focus) }
+            } label: {
+                Image(systemName: "ellipsis.circle").font(.system(size: 23))
+                    .frame(width: 34, height: 34)
+            }.accessibilityLabel("Layout options")
+        }.foregroundStyle(gold)
+    }
+
+    private var layoutControls: some View {
+        HStack(spacing: 5) {
+            ForEach(counts, id: \.self) { n in
+                Button {
+                    resize(n)
+                } label: {
+                    Text(String(n)).font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(slots.count == n ? Color.black : Color.primary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 31)
+                        .background(slots.count == n ? gold : panel,
+                                    in: RoundedRectangle(cornerRadius: 7))
+                }.buttonStyle(.plain).accessibilityLabel("\(n) screens")
+            }
+        }.frame(maxWidth: 420)
+    }
+
+    private var audioControls: some View {
+        HStack(spacing: 8) {
+            Button {
+                volume = volume > 0 ? 0 : 0.8
+            } label: {
+                Image(systemName: volume == 0 ? "speaker.slash" : "speaker.wave.2")
+                    .frame(width: 30, height: 30)
+            }.buttonStyle(.plain).accessibilityLabel(volume == 0 ? "Unmute" : "Mute")
+            Slider(value: $volume).accessibilityLabel("Volume")
+            Text("Audio \(focus + 1)").font(.caption.bold()).lineLimit(1)
+        }.foregroundStyle(gold)
+    }
+
+    private func cell(_ i: Int, width: CGFloat, height: CGFloat) -> some View {
+        let compact = width < 155 || height < 110
+        let headerHeight: CGFloat = min(compact ? 29 : 38, height * 0.42)
+        let controlWidth: CGFloat = compact ? 25 : 32
+        return VStack(spacing: 0) {
+            HStack(spacing: 2) {
+                Text(compact ? String(i + 1) : (slots[i]?.name ?? "Screen \(i + 1)"))
+                    .font(.system(size: compact ? 10 : 13, weight: .semibold))
+                    .lineLimit(1).minimumScaleFactor(0.65)
+                Spacer(minLength: 0)
+                Button { focus = i } label: {
+                    Image(systemName: focus == i ? "speaker.wave.2.fill" : "speaker.slash")
+                        .font(.system(size: compact ? 12 : 15))
+                        .foregroundStyle(focus == i ? gold : .secondary)
+                        .frame(width: controlWidth, height: headerHeight)
+                }.accessibilityLabel("Audio screen \(i + 1)")
+                Menu {
+                    Button("Add or replace channel", systemImage: "plus") { openPicker(i) }
+                    if slots[i] != nil {
+                        Button("Remove channel", systemImage: "xmark", role: .destructive) { slots[i] = nil }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: compact ? 12 : 17))
+                        .frame(width: controlWidth, height: headerHeight)
+                }.accessibilityLabel("Screen \(i + 1) options")
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, compact ? 3 : 7)
+            .frame(height: headerHeight)
+            .background(panel)
+            Tile(channel: slots[i], audible: focus == i, volume: volume, addChannel: { openPicker(i) })
+                .id(i)
+                .frame(width: width, height: max(0, height - headerHeight))
+        }
+        .frame(width: width, height: height)
+        .background(Color.black)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(focus == i ? gold : Color.white.opacity(0.18), lineWidth: focus == i ? 2 : 1)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var channelBrowser: some View {
+        NavigationStack {
+            Form {
+                Section("Stream") {
+                    TextField("Channel name", text: $name)
+                    TextField("HTTPS stream URL", text: $address)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                    Button("Play URL") {
+                        let raw = address.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard let url = URL(string: raw), url.scheme?.lowercased() == "https", let host = url.host else {
+                            message = "Enter a valid HTTPS stream URL."
+                            return
+                        }
+                        assign(Channel(name: name.isEmpty ? host : name, url: raw))
+                    }
+                    if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.secondary) }
+                }
+                Section("Playlist") {
+                    Button("Import M3U file") { importing = true }
+                    TextField("Search channels", text: $search)
+                    ForEach(channels.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { c in
+                        Button(c.name) { assign(c) }
+                    }
+                }
+            }
+            .navigationTitle("Screen \(target + 1)")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { show = false } } }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.plainText, .data]) { result in
+                switch result {
+                case .success(let url):
+                    let access = url.startAccessingSecurityScopedResource()
+                    defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    do {
+                        let text = try String(contentsOf: url, encoding: .utf8)
+                        channels = parsePlaylist(text)
+                        message = "Imported \(channels.count) HTTPS channels."
+                    } catch { message = "Unable to read the playlist." }
+                case .failure: message = "Playlist import cancelled or unavailable."
+                }
+            }
+        }
+    }
+
+    private func openPicker(_ i: Int) {
+        guard slots.indices.contains(i) else { return }
+        target = i
+        name = ""
+        address = ""
+        message = ""
+        show = true
+    }
+    private func assign(_ channel: Channel) {
+        guard slots.indices.contains(target) else { return }
+        slots[target] = channel
+        focus = target
+        show = false
+        message = ""
+    }
+    private func resize(_ count: Int) {
+        slots = Array((slots + Array(repeating: nil, count: 12)).prefix(count))
+        focus = min(focus, count - 1)
+    }
+    private func saveLayout() {
+        if let data = try? JSONEncoder().encode(slots) {
+            UserDefaults.standard.set(data, forKey: "wall")
+            message = "Layout saved on this device."
+        }
+    }
+    private func loadLayout() {
+        if let data = UserDefaults.standard.data(forKey: "wall"),
+           let saved = try? JSONDecoder().decode([Channel?].self, from: data), counts.contains(saved.count) {
+            slots = saved
+            focus = 0
+            message = "Layout restored."
+        } else { message = "No saved layout." }
+    }
+    private func parsePlaylist(_ text: String) -> [Channel] {
+        var name = ""
+        var result: [Channel] = []
+        for raw in text.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.hasPrefix("#EXTINF:") {
+                var quoted = false
+                name = ""
+                for index in line.indices {
+                    if line[index] == "\"" { quoted.toggle() }
+                    if line[index] == "," && !quoted {
+                        name = String(line[line.index(after: index)...]).trimmingCharacters(in: .whitespaces)
+                        break
+                    }
+                }
+            } else if !line.isEmpty && !line.hasPrefix("#") {
+                if let url = URL(string: line), url.scheme?.lowercased() == "https", let host = url.host {
+                    result.append(Channel(name: name.isEmpty ? host : name, url: line))
+                }
+                name = ""
+            }
+        }
+        return result
+    }
 }

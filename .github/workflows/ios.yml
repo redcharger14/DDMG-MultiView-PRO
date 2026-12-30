@@ -12,15 +12,33 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - name: Test adaptive grid dimensions
+        run: |
+          swiftc ios/GridSizing.swift ios/tests/GridSizingTests.swift -o /tmp/ddmg-grid-tests
+          /tmp/ddmg-grid-tests
       - run: brew install xcodegen
-      - run: |
+      - name: Build and check universal iOS app
+        run: |
           cd ios
           xcodegen generate
           xcodebuild -project DDMGMultiView.xcodeproj -scheme DDMGMultiView -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ARCHS=arm64 build
+          python3 - <<'PY'
+          import plistlib
+          from pathlib import Path
+          p = Path('build/Build/Products/Release-iphoneos/DDMGMultiView.app/Info.plist')
+          with p.open('rb') as f:
+              info = plistlib.load(f)
+          assert set(info['UIDeviceFamily']) == {1, 2}, info.get('UIDeviceFamily')
+          assert info['CFBundleShortVersionString'] == '1.1'
+          for key in ('UISupportedInterfaceOrientations', 'UISupportedInterfaceOrientations~ipad'):
+              assert {'UIInterfaceOrientationPortrait', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight'} <= set(info[key])
+          assert 'UILaunchScreen' in info
+          print('PASS: iPhone and iPad families, launch screen, portrait and landscape metadata')
+          PY
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/DDMGMultiView.app Payload/
-          zip -qry DDMG-MultiView-PRO.ipa Payload
+          zip -qry DDMG-MultiView-PRO-1.1.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: DDMG-MultiView-PRO-unsigned
-          path: ios/DDMG-MultiView-PRO.ipa
+          name: DDMG-MultiView-PRO-1.1-unsigned
+          path: ios/DDMG-MultiView-PRO-1.1.ipa
