@@ -174,8 +174,11 @@ struct Wall: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Image(systemName: "rectangle.grid.2x2.fill").foregroundStyle(gold)
-                .font(.system(size: 20, weight: .medium))
+            Image("BrandLogo")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 36, height: 36)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text("DDMG MULTIVIEW PRO").font(.system(size: 15, weight: .bold))
                     .tracking(0.7).foregroundStyle(gold).lineLimit(1).minimumScaleFactor(0.65)

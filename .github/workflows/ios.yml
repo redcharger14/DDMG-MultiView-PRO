@@ -29,16 +29,19 @@ jobs:
           with p.open('rb') as f:
               info = plistlib.load(f)
           assert set(info['UIDeviceFamily']) == {1, 2}, info.get('UIDeviceFamily')
-          assert info['CFBundleShortVersionString'] == '1.1'
+          assert info['CFBundleShortVersionString'] == '1.2'
           for key in ('UISupportedInterfaceOrientations', 'UISupportedInterfaceOrientations~ipad'):
               assert {'UIInterfaceOrientationPortrait', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight'} <= set(info[key])
           assert 'UILaunchScreen' in info
+          assert (p.parent / 'Assets.car').is_file()
+          assert info['CFBundleIcons']['CFBundlePrimaryIcon']['CFBundleIconName'] == 'AppIcon'
+          print('PASS: compiled asset catalog and DDMG TV app icon')
           print('PASS: iPhone and iPad families, launch screen, portrait and landscape metadata')
           PY
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/DDMGMultiView.app Payload/
-          zip -qry DDMG-MultiView-PRO-1.1.ipa Payload
+          zip -qry DDMG-MultiView-PRO-1.2.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: DDMG-MultiView-PRO-1.1-unsigned
-          path: ios/DDMG-MultiView-PRO-1.1.ipa
+          name: DDMG-MultiView-PRO-1.2-unsigned
+          path: ios/DDMG-MultiView-PRO-1.2.ipa
