@@ -1,0 +1,3 @@
+# DDMGTV 24/7 + MultiScreen
+
+Open index.html to see the DDMGTV Home tab by default. The original MultiScreen tab retains 1/2/4/6/9/12 layouts, HLS/YouTube input, M3U import, audio selection, volume, layout save/load, fullscreen and drag-and-drop. The home tab uses a 35-second default schedule from playlist.json; these are estimates, not verified clip lengths. Suno webpages may block embedding/autoplay, and background timers may be suspended. Use the separate-window mode or Open in Suno as the fallback. No actual stream is hosted; no music copied. Edit playlist.json to update defaults, or use local playlist edits and export. Existing main branch is unchanged.
