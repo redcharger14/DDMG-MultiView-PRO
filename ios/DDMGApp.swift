@@ -126,6 +126,7 @@ struct Wall: View {
     @State private var channels: [Channel] = []
     @State private var message = ""
     @State private var theater = false
+    @State private var ecosystem = false
 
     var body: some View {
         GeometryReader { viewport in
@@ -174,6 +175,24 @@ struct Wall: View {
         .tint(gold)
         .statusBar(hidden: theater)
         .sheet(isPresented: $show) { channelBrowser }
+        .sheet(isPresented: $ecosystem) {
+            NavigationStack {
+                List {
+                    Section("DDMG Television") {
+                        Link("DDMGTV PRO 3.0 — 16 channels", destination: URL(string: "https://ddmgtv-pro3.netlify.app")!)
+                        Link("Community & Creator Center", destination: URL(string: "https://ddmgtv-pro3.netlify.app/community.html")!)
+                        Link("Original Hooks Lab", destination: URL(string: "https://ddmgtv-hooks-lab.earlethomas41.chatgpt.site")!)
+                    }
+                    Section {
+                        Text("TV and community open in your browser. The staging site may require Netlify access. Your saved multiview layouts and playlists remain on this device.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .navigationTitle("DDMG Ecosystem")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { ecosystem = false } } }
+                .tint(gold)
+            }
+        }
         .onAppear {
             if !restoredPlaylist {
                 restoredPlaylist = true
@@ -199,6 +218,7 @@ struct Wall: View {
                     .frame(width: 34, height: 34)
             }.buttonStyle(.plain).accessibilityLabel("Full screen")
             Menu {
+                Button("DDMGTV & Community", systemImage: "tv") { ecosystem = true }
                 Button("Save layout", systemImage: "square.and.arrow.down", action: saveLayout)
                 Button("Load layout", systemImage: "folder", action: loadLayout)
                 Button("Add channel", systemImage: "plus") { openPicker(focus) }
